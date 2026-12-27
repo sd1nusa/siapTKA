@@ -994,6 +994,15 @@
     }
 
   </style>
+<style>
+  .q-instruction { display:inline-block; font-weight:700; font-size:0.9em; color:#1e3a8a; background:#eff6ff; border-radius:8px; padding:6px 12px; margin-bottom:12px; }
+  .q-passage { border:1px solid #cbd5e1; border-left:5px solid #2563eb; border-radius:10px; background:#f8fafc; color:#0f172a; padding:16px 18px; margin-bottom:18px; white-space:normal; }
+  .q-passage-title { font-weight:800; text-align:center; margin-bottom:10px; }
+  .q-passage p { margin:0 0 10px; text-indent:2em; text-align:justify; }
+  .q-passage p:last-child { margin-bottom:0; }
+  .q-stem { font-weight:600; border-top:2px dashed #cbd5e1; padding-top:14px; }
+  @media (max-width:600px) { .q-passage { padding:12px; } .q-passage p { text-align:left; text-indent:1.5em; } }
+</style>
 </head>
 <body>
 
@@ -2577,10 +2586,31 @@
       return escaped.replace(/\n/g, '<br>');
     }
 
+    function formatQuestionLayout(qText) {
+      const lines = String(qText || '').split(/\r?\n|<br\s*\/?>/i).map(l => l.trim()).filter(Boolean);
+      if (lines.length < 3 || !/^(bacalah|bacalan|simaklah)\b/i.test(lines[0])) return formatRichText(qText) || '';
+      // Awal pertanyaan: penanda [PERTANYAAN], atau "Perhatikan/Cermati/Amati ...", atau baris terakhir
+      let start = lines.findIndex(l => /^\[PERTANYAAN\]$/i.test(l));
+      let bodyEnd = start;
+      if (start > 0) start += 1;
+      else {
+        start = lines.findIndex((l, i) => i > 1 && /^(perhatikan|cermati|amati)/i.test(l));
+        if (start < 0) start = lines.length - 1;
+        bodyEnd = start;
+      }
+      const body = lines.slice(1, bodyEnd);
+      const hasTitle = body.length > 1 && body[0].length <= 90 && !/[.!?]$/.test(body[0]);
+      const title = hasTitle ? body.shift() : '';
+      return `<div class="q-instruction">${formatRichText(lines[0])}</div>`
+        + `<div class="q-passage">${title ? `<div class="q-passage-title">${formatRichText(title)}</div>` : ''}`
+        + body.map(l => `<p>${formatRichText(l)}</p>`).join('') + `</div>`
+        + `<div class="q-stem">${lines.slice(start).map(l => `<div>${formatRichText(l)}</div>`).join('')}</div>`;
+    }
+
     function renderQuestionWithImagePosition(qText, qImgUrl, imgPos = 'bottom', imgStyle = '') {
       const pos = ['top', 'bottom', 'left', 'right'].includes(String(imgPos || '').toLowerCase()) ? String(imgPos).toLowerCase() : 'bottom';
       const scrCls = getScriptClass(qText);
-      const txtHtml = `<div class="q-layout-txt ${scrCls}" dir="auto">${formatRichText(qText) || ''}</div>`;
+      const txtHtml = `<div class="q-layout-txt ${scrCls}" dir="auto">${formatQuestionLayout(qText)}</div>`;
       if (!qImgUrl) return txtHtml;
       const imgHtml = `<div class="q-layout-img"><img src="${escapeHtml(qImgUrl)}" alt="Gambar Soal" class="q-image-preview" ${imgStyle ? `style="${imgStyle}"` : ''}></div>`;
       return `<div class="q-layout-wrap pos-${pos}">${txtHtml}${imgHtml}</div>`;
@@ -2814,7 +2844,11 @@
             const ltx = oMathNodeToLatexClient(ch).trim();
             if (ltx) text += ` \\(${ltx}\\) `;
           } else if (ch.localName === 'r') {
-            for (const tNode of ch.getElementsByTagNameNS('*', 't')) text += tNode.textContent || '';
+            for (const node of ch.getElementsByTagNameNS('*', '*')) {
+              if (node.localName === 't') text += node.textContent || '';
+              else if (node.localName === 'br' || node.localName === 'cr') text += '\n';
+              else if (node.localName === 'tab' && node.parentNode === ch) text += ' ';
+            }
             for (const blip of ch.getElementsByTagNameNS('*', 'blip')) {
               const rid = blip.getAttribute('r:embed') || blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
               if (rid && relMap[rid]) images.push(relMap[rid]);
@@ -2822,7 +2856,10 @@
           }
         }
         text = text.trim();
-        if (text || images.length > 0) extractedLines.push({ text, images });
+        // setiap baris (Shift+Enter) diperlakukan sebagai baris tersendiri
+        const parts = text.split('\n').map(t => t.trim()).filter(Boolean);
+        if (!parts.length && images.length > 0) parts.push('');
+        parts.forEach((t, n) => extractedLines.push({ text: t, images: n === 0 ? images : [] }));
       }
 
       const rawBlocks = [];
