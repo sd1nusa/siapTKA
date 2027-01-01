@@ -3499,7 +3499,13 @@
       }
       const lbFileInput = document.getElementById('setLoginBannerFile');
       if (lbFileInput && lbFileInput.files && lbFileInput.files[0]) {
-        payload.LOGIN_BANNER_IMAGE = await uploadImageToSupabaseStorage(lbFileInput.files[0], 'login_banner_');
+        try {
+          const lb = await readFileAsBase64(lbFileInput.files[0]);
+          payload.LOGIN_BANNER_IMAGE = await uploadBase64ToSupabase(lb.base64, lb.mimeType, 'login_banner_');
+        } catch (err) {
+          showToast('Gagal mengunggah gambar login: ' + err.message, 'error');
+          return;
+        }
       }
       const lhFileInput = document.getElementById('setLetterheadFileInput');
       if (lhFileInput && lhFileInput.files && lhFileInput.files[0]) {
@@ -3513,6 +3519,7 @@
         STATE.settings = res.settings;
         applySchoolBranding();
         fileInput.value = '';
+        if (lbFileInput) { lbFileInput.value = ''; document.getElementById('setLoginBannerUrl').value = payload.LOGIN_BANNER_IMAGE; }
         showToast(res.message, 'success');
       } else {
         showToast(res.message, 'error');
