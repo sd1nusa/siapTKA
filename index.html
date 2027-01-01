@@ -1799,6 +1799,7 @@
               <button class="btn btn-primary" onclick="openAllEssayAnswersModal()">
                 <i class="fa-solid fa-file-pen"></i> Lihat Jawaban Essay Siswa
               </button>
+              <button class="btn btn-primary" onclick="analyzeCompetencies()"><i class="fa-solid fa-list-check"></i> Analisis Kompetensi</button>
               <button class="btn btn-success" onclick="exportResultsToExcel()">
                 <i class="fa-solid fa-file-excel"></i> Ekspor Hasil ke Excel
               </button>
@@ -2587,7 +2588,13 @@
       return escaped.replace(/\n/g, '<br>');
     }
 
+    // Label Sesuai/Tidak Sesuai hanya tampilan; nilai jawaban tetap BENAR/SALAH
+    function isSesuaiMode(qText) {
+      return /\[SESUAI\]|\bsesuai\s*(atau|\/|dan)\s*tidak\s+sesuai/i.test(String(qText || '').replace(/<[^>]+>|&nbsp;|\*|_/g, ' '));
+    }
+
     function formatQuestionLayout(qText) {
+      qText = String(qText || '').replace(/\[SESUAI\]|\[KOMP:[^\]]*\]/gi, '').trim();
       const lines = String(qText || '').split(/\r?\n|<br\s*\/?>/i).map(l => l.trim()).filter(Boolean);
       const hasIntro = /^(bacalah|bacalan|simaklah)\b/i.test(lines[0] || '');
       const isPassage = hasIntro || lines.join(' ').length > 300 || lines.some(l => /^\[PERTANYAAN\]$/i.test(l));
@@ -2807,6 +2814,106 @@
       return out;
     }
 
+    const TKA_Q = /^(\d+)\.\s*\[(BI-\d\.\d)\s*•\s*([^•\]]+?)\s*•\s*([^\]]+?)\]\s*(.*)$/;
+    const KOMPETENSI_TKA = {
+      'BI-1.1': 'Mengidentifikasi informasi tersurat',
+      'BI-1.2': 'Mengidentifikasi kosakata umum dan khusus',
+      'BI-1.3': 'Mengidentifikasi objek berdasarkan kosakata',
+      'BI-1.4': 'Menyusun informasi dalam ikhtisar/bagan',
+      'BI-2.1': 'Menyimpulkan ide pokok, gagasan pendukung, amanat, tokoh, peristiwa',
+      'BI-2.2': 'Menyimpulkan perubahan objek, karakter, atau latar',
+      'BI-2.3': 'Menjelaskan makna ungkapan',
+      'BI-3.1': 'Menilai relevansi peristiwa dengan kehidupan',
+      'BI-3.2': 'Menilai kesesuaian antarunsur/antarinformasi',
+      'BI-3.3': 'Menyimpulkan respons emosional terhadap teks fiksi'
+    };
+
+    function convertTkaDocument(dom, readParagraph) {
+      const kids = (el, name) => Array.from(el.childNodes).filter(n => n.localName === name);
+      const linesIn = el => Array.from(el.getElementsByTagNameNS('*', 'p')).flatMap(readParagraph);
+      const textIn = el => linesIn(el).map(l => l.text).join(' ').trim();
+      const questions = [], keys = {};
+      let title = '', passage = [], q = null, stop = false;
+      for (const node of dom.getElementsByTagNameNS('*', 'body')[0].childNodes) {
+        if (node.localName === 'tbl') {
+          const rows = kids(node, 'tr').map(r => kids(r, 'tc'));
+          const head = (rows[0] || []).map(textIn);
+          rows.forEach(c => {
+            const v = c.map(textIn);
+            if (v.length >= 5 && /^\d+$/.test(v[0]) && /^BI-/.test(v[1])) keys[v[0]] = { key: v[4], note: v[5] || '' };
+          });
+          if (q && /^Pernyataan/i.test(head[0] || '')) {
+            q.sesuai = /sesuai/i.test(head[1] || '');
+            q.statements = rows.slice(1).map(c => textIn(c[0])).filter(Boolean);
+          } else if (!q && title && rows.length === 1 && rows[0].length === 1) {
+            passage = linesIn(rows[0][0]).filter(l => l.text).map(l => l.text);
+          }
+          continue;
+        }
+        if (node.localName !== 'p') continue;
+        for (const line of readParagraph(node)) {
+          const t = line.text;
+          const h = t.match(/^(.*?)\s*\[[^\]]*Soal\s*\d+\s*[–-]\s*\d+\]$/i);
+          const m = t.match(TKA_Q);
+          if (/^KUNCI JAWABAN/i.test(t)) stop = true;
+          if (stop) continue;
+          if (h) { title = h[1]; passage = []; q = null; continue; }
+          if (m) {
+            q = { no: m[1], komp: m[2], form: m[3], level: m[4], text: [m[5]], options: [], images: [...line.images], title, passage };
+            questions.push(q); continue;
+          }
+          if (!q) continue;
+          const o = t.replace(/^[☐□]\s*/, '');
+          if (/^[A-E][.)]\s+/.test(o)) q.options.push({ text: o, images: line.images });
+          else { if (t) q.text.push(t); q.images.push(...line.images); }
+        }
+      }
+      const out = [];
+      const add = (text, images = []) => out.push({ text, images });
+      for (const x of questions) {
+        const k = keys[x.no] || { key: '', note: '' };
+        const isKategori = /kategori/i.test(x.form);
+        add('[SOAL]'); add('NO: ' + x.no);
+        add('JENIS: ' + (isKategori ? (x.sesuai ? 'SESUAI' : 'BENAR_SALAH') : /mcma|pgk/i.test(x.form) ? 'PGK' : 'PG'));
+        add('KESULITAN: ' + x.level);
+        add('SOAL: ' + (x.passage.length ? 'Bacalah teks berikut dengan saksama!' : x.text[0]));
+        if (x.passage.length) { add(x.title); x.passage.forEach(l => add(l)); add('[PERTANYAAN]'); add(x.text[0]); }
+        x.text.slice(1).forEach(l => add(l));
+        add('[KOMP:' + x.komp + ']', x.images);
+        x.options.forEach(o => add(o.text, o.images));
+        const parts = k.key.split(/\s*[–—,;]\s*/);
+        if (isKategori) (x.statements || []).forEach((st, n) => add(`PERNYATAAN_${n + 1}: ${st} => ${(parts[n] || '').toUpperCase()}`));
+        else add('KUNCI: ' + k.key);
+        add('PEMBAHASAN: ' + k.note);
+      }
+      return out;
+    }
+
+    async function analyzeCompetencies() {
+      const list = (STATE.currentReportData && STATE.currentReportData.participantResults) || [];
+      if (!list.length) { showToast('Tampilkan dulu laporan hasil ujian.', 'warning'); return; }
+      const rows = [];
+      for (const [n, r] of list.entries()) {
+        const res = await callBackend('getParticipantResultDetail', [STATE.token, r.ParticipantID], `Menganalisis kompetensi ${n + 1}/${list.length}...`);
+        if (!res.success) { showToast(res.message, 'error'); return; }
+        const sum = {};
+        (res.details || []).forEach(d => {
+          const m = String(d.QuestionText || '').match(/\[KOMP:\s*([^\]]+?)\s*\]/i);
+          if (!m || d.QuestionType === 'ESSAY') return;
+          const c = sum[m[1]] || (sum[m[1]] = { got: 0, max: 0 });
+          c.got += Number(d.ScoreObtained) || 0; c.max += Number(d.MaxScore) || 0;
+        });
+        const codes = Object.keys(sum).sort();
+        const weak = codes.filter(k => sum[k].max && sum[k].got / sum[k].max < 0.7);
+        const cell = !codes.length ? 'Soal belum berkode kompetensi'
+          : !weak.length ? '<span class="badge badge-green">Semua tuntas</span>'
+          : weak.map(k => `<div><strong>${escapeHtml(k)}</strong> ${escapeHtml(KOMPETENSI_TKA[k] || '')} (${Math.round(sum[k].got / sum[k].max * 100)}%)</div>`).join('');
+        rows.push(`<tr><td>${escapeHtml(res.summary.StudentName)}</td><td>${escapeHtml(res.summary.ClassName)}</td><td>${cell}</td></tr>`);
+      }
+      openUniversalModal('Kompetensi Belum Tuntas (di bawah 70%)', `<div class="table-responsive"><table class="data-table"><thead><tr><th>Nama</th><th>Kelas</th><th>Kompetensi belum tuntas</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`,
+        '<button class="btn btn-primary" onclick="closeUniversalModal()">Tutup</button>');
+    }
+
     async function parseWordDocumentClient(filePayload) {
       const clean = String(filePayload.base64Data || '').replace(/^data:.*;base64,/, '');
       const zip = await JSZip.loadAsync(clean, { base64: true });
@@ -2838,8 +2945,8 @@
       const dom = parser.parseFromString(await docFile.async('string'), 'application/xml');
       const paragraphs = Array.from(dom.getElementsByTagNameNS('*', 'p'));
 
-      const extractedLines = [];
-      for (const p of paragraphs) {
+      let extractedLines = [];
+      const readParagraph = (p) => {
         let text = '';
         const images = [];
         for (const ch of p.childNodes) {
@@ -2862,7 +2969,12 @@
         // setiap baris (Shift+Enter) diperlakukan sebagai baris tersendiri
         const parts = text.split('\n').map(t => t.trim()).filter(Boolean);
         if (!parts.length && images.length > 0) parts.push('');
-        parts.forEach((t, n) => extractedLines.push({ text: t, images: n === 0 ? images : [] }));
+        return parts.map((t, n) => ({ text: t, images: n === 0 ? images : [] }));
+      };
+      for (const p of paragraphs) extractedLines.push(...readParagraph(p));
+      // Format paket TKA: "1. [BI-1.4 • PG • Mudah] ..." diubah otomatis ke format template
+      if (!extractedLines.some(l => /^\[SOAL\]/i.test(l.text)) && extractedLines.some(l => TKA_Q.test(l.text))) {
+        extractedLines = convertTkaDocument(dom, readParagraph);
       }
 
       const rawBlocks = [];
@@ -2892,6 +3004,7 @@
             else if (rt === 'PGK' || rt === 'PILIHAN GANDA KOMPLEKS') item.QuestionType = 'PGK';
             else if (rt === 'MENJODOHKAN') item.QuestionType = 'MENJODOHKAN';
             else if (['BENAR_SALAH','BENAR/SALAH','BS'].includes(rt)) item.QuestionType = 'BENAR_SALAH';
+            else if (['SESUAI','SESUAI_TIDAK_SESUAI','SESUAI/TIDAK SESUAI'].includes(rt)) { item.QuestionType = 'BENAR_SALAH'; item.useSesuai = true; }
             else if (['ESSAY','ESAI','URAIAN','ISIAN'].includes(rt)) item.QuestionType = 'ESSAY';
             else { item.QuestionType = rt; item.errors.push(`Jenis soal "${rt}" tidak dikenali.`); }
             continue;
@@ -2912,7 +3025,7 @@
           }
           if ((m = txt.match(/^PERNYATAAN[_\s]*(\d+)\s*:\s*(.+)/i))) {
             const p = m[2].split(/\s*=>\s*|\s*\|\s*/);
-            const nk = ['SALAH','S','FALSE'].includes((p[1]||'BENAR').trim().toUpperCase()) ? 'SALAH' : 'BENAR';
+            const nk = ['SALAH','S','FALSE','TIDAK SESUAI','TIDAK_SESUAI','TS'].includes((p[1]||'BENAR').trim().toUpperCase()) ? 'SALAH' : 'BENAR';
             curOpt = { OptionLabel: m[1], OptionText: (p[0]||'').trim(), OptionImageURL: imgs[0]||'', PairText: nk, IsCorrect: nk === 'BENAR' };
             item.Options.push(curOpt); active = 'OPTION'; continue;
           }
@@ -2932,6 +3045,7 @@
         }
         // gambar soal dari Word otomatis di atas teks (bisa diubah lewat Edit Soal)
         if (item.QuestionImageURL) item.ImagePosition = 'top';
+        if (item.useSesuai && !isSesuaiMode(item.QuestionText)) item.QuestionText += '\n[SESUAI]';
         if (item.QuestionType === 'PG') {
           const k = item.AnswerKeyRaw.trim().toUpperCase();
           item.Options.forEach(o => { o.IsCorrect = (o.OptionLabel === k); });
@@ -5757,7 +5871,8 @@
         BENAR_SALAH: 'PERNYATAAN BENAR / SALAH',
         ESSAY: 'SOAL ESSAY / URAIAN (Jawaban Ketik Bebas)'
       };
-      document.getElementById('runnerQTypeBadge').textContent = typeLabels[q.QuestionType] || q.QuestionType;
+      document.getElementById('runnerQTypeBadge').textContent = (q.QuestionType === 'BENAR_SALAH' && isSesuaiMode(q.QuestionText))
+        ? 'PERNYATAAN SESUAI / TIDAK SESUAI' : (typeLabels[q.QuestionType] || q.QuestionType);
       document.getElementById('runnerDoubtCheckbox').checked = Boolean(saved.isDoubt);
 
       document.getElementById('runnerQuestionText').innerHTML = renderQuestionWithImagePosition(
@@ -5859,8 +5974,8 @@
                 <tr>
                   <th>No</th>
                   <th>Pernyataan</th>
-                  <th style="width:120px; text-align:center;">BENAR</th>
-                  <th style="width:120px; text-align:center;">SALAH</th>
+                  <th style="width:120px; text-align:center;">${isSesuaiMode(q.QuestionText) ? 'SESUAI' : 'BENAR'}</th>
+                  <th style="width:120px; text-align:center;">${isSesuaiMode(q.QuestionText) ? 'TIDAK SESUAI' : 'SALAH'}</th>
                 </tr>
               </thead>
               <tbody>
