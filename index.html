@@ -2814,7 +2814,7 @@
       return out;
     }
 
-    const TKA_Q = /^(\d+)\.\s*\[(BI-\d\.\d)\s*•\s*([^•\]]+?)\s*•\s*([^\]]+?)\]\s*(.*)$/;
+    const TKA_Q = /^(\d+)\.\s*\[([A-Z]{2,8}(?:-\d\.\d)?)\s*•\s*([^•\]]+?)\s*•\s*([^\]]+?)\]\s*(.*)$/;
     const KOMPETENSI_TKA = {
       'BI-1.1': 'Mengidentifikasi informasi tersurat',
       'BI-1.2': 'Mengidentifikasi kosakata umum dan khusus',
@@ -2832,7 +2832,7 @@
       const kids = (el, name) => Array.from(el.childNodes).filter(n => n.localName === name);
       const linesIn = el => Array.from(el.getElementsByTagNameNS('*', 'p')).flatMap(readParagraph);
       const textIn = el => linesIn(el).map(l => l.text).join(' ').trim();
-      const questions = [], keys = {};
+      const questions = [], keys = {}, materi = {};
       let title = '', passage = [], q = null, stop = false;
       for (const node of dom.getElementsByTagNameNS('*', 'body')[0].childNodes) {
         if (node.localName === 'tbl') {
@@ -2840,7 +2840,9 @@
           const head = (rows[0] || []).map(textIn);
           rows.forEach(c => {
             const v = c.map(textIn);
-            if (v.length >= 5 && /^\d+$/.test(v[0]) && /^BI-/.test(v[1])) keys[v[0]] = { key: v[4], note: v[5] || '' };
+            // kisi-kisi: No, Stimulus, Jenis, Materi, Level, Nomor, Bentuk
+            if (v.length === 7 && /^\d+$/.test(v[0]) && /^\d+$/.test(v[5])) materi[v[5]] = v[3];
+            if (v.length >= 5 && /^\d+$/.test(v[0]) && /^[A-Z]{2,8}(-\d\.\d)?$/.test(v[1])) keys[v[0]] = { key: v[4], note: v[5] || '' };
           });
           if (q && /^Pernyataan/i.test(head[0] || '')) {
             q.sesuai = /sesuai/i.test(head[1] || '');
@@ -2879,7 +2881,7 @@
         add('SOAL: ' + (x.passage.length ? 'Bacalah teks berikut dengan saksama!' : x.text[0]));
         if (x.passage.length) { add(x.title); x.passage.forEach(l => add(l)); add('[PERTANYAAN]'); add(x.text[0]); }
         x.text.slice(1).forEach(l => add(l));
-        add('[KOMP:' + x.komp + ']', x.images);
+        add('[KOMP:' + (/^BI-/.test(x.komp) ? x.komp : (materi[x.no] || x.komp).replace(/[\[\]]/g, '')) + ']', x.images);
         x.options.forEach(o => add(o.text, o.images));
         const parts = k.key.split(/\s*[–—,;]\s*/);
         if (isKategori) (x.statements || []).forEach((st, n) => add(`PERNYATAAN_${n + 1}: ${st} => ${(parts[n] || '').toUpperCase()}`));
