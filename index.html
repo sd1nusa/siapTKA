@@ -2653,8 +2653,8 @@
 
     /* ================= KONFIGURASI SUPABASE (WAJIB DIISI SEBELUM UPLOAD KE GITHUB) ================= */
     const SUPABASE_CONFIG = {
-      url: 'https://sdmrjfaagypctvahaxrm.supabase.co',      // Ganti dengan Project URL Supabase Anda
-      anonKey: 'sb_publishable_cRMQY8ygJ0bCYwFf6yLlMA_j9d1t0dM',       // Ganti dengan anon public key Supabase Anda
+      url: 'https://PROYEK_ANDA.supabase.co',      // Ganti dengan Project URL Supabase Anda
+      anonKey: 'GANTI_ANON_PUBLIC_KEY_ANDA',       // Ganti dengan anon public key Supabase Anda
       bucket: 'cbt-assets'
     };
 
@@ -2905,22 +2905,39 @@
           const c = sum[m[1]] || (sum[m[1]] = { got: 0, max: 0 });
           c.got += Number(d.ScoreObtained) || 0; c.max += Number(d.MaxScore) || 0;
         });
-        const codes = Object.keys(sum).sort();
-        const pct = k => Math.round(sum[k].got / sum[k].max * 100);
-        const label = k => escapeHtml(KOMPETENSI_TKA[k] ? `${k} ${KOMPETENSI_TKA[k]}` : k);
-        const weak = codes.filter(k => sum[k].max && sum[k].got / sum[k].max < 0.7);
-        const strong = codes.filter(k => sum[k].max && sum[k].got / sum[k].max >= 0.7);
-        rows.push({ name: res.summary.StudentName, cls: res.summary.ClassName, grade: res.summary.FinalGrade,
-          total: codes.length, done: strong.length,
-          weak: !codes.length ? 'Soal belum berkode kompetensi' : !weak.length ? 'Semua tuntas'
-            : weak.map(k => `${label(k)} (${pct(k)}%)`).join('; ') });
+        rows.push({ name: res.summary.StudentName, cls: res.summary.ClassName, grade: res.summary.FinalGrade, sum });
       }
       rows.sort((x, y) => String(x.cls).localeCompare(String(y.cls), 'id', { numeric: true }) || String(x.name).localeCompare(String(y.name), 'id'));
-      STATE.competencyTable = `<table class="data-table"><thead><tr><th>No</th><th>Nama Siswa</th><th>Kelas</th><th>Nilai</th><th>Tuntas</th><th>Kompetensi belum tuntas</th></tr></thead><tbody>`
-        + rows.map((r, i) => `<tr><td>${i + 1}</td><td><strong>${escapeHtml(r.name)}</strong></td><td>${escapeHtml(r.cls)}</td><td>${escapeHtml(String(r.grade))}</td><td>${r.done}/${r.total}</td><td>${r.weak}</td></tr>`).join('')
-        + '</tbody></table>';
-      openUniversalModal('Analisis Kompetensi Siswa (tuntas: minimal 70%)', `<div class="table-responsive">${STATE.competencyTable}</div>`,
-        '<button class="btn btn-success" onclick="printCompetencies()"><i class="fa-solid fa-print"></i> Cetak / Simpan PDF</button> <button class="btn btn-primary" onclick="closeUniversalModal()">Tutup</button>', true);
+      const codes = [...new Set(rows.flatMap(r => Object.keys(r.sum)))].sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+      if (!codes.length) { showToast('Soal ujian ini belum berkode kompetensi.', 'warning'); return; }
+      const legend = codes.map((k, i) => `<b>CP${i + 1}</b> = ${escapeHtml(KOMPETENSI_TKA[k] || k)}`).join(' | ');
+      const tone = p => p >= 85 ? ['#ecfdf5'] : p >= 70 ? ['#eff6ff'] : p >= 60 ? ['#fefce8'] : ['#fef2f2'];
+      const head = ['Nama', 'Kelas', 'Nilai', ...codes.map((k, i) => 'CP' + (i + 1)), 'Perlu Penguatan'];
+      const body = rows.map(r => {
+        const weak = [];
+        const cells = codes.map((k, i) => {
+          const c = r.sum[k];
+          if (!c || !c.max) return '<td style="text-align:center;">-</td>';
+          const p = Math.round(c.got / c.max * 1000) / 10;
+          if (p < 70) weak.push('CP' + (i + 1));
+          return `<td style="text-align:center; font-weight:700; color:#334155; background:${tone(p)[0]};">${p}%</td>`;
+        }).join('');
+        return `<tr><td style="white-space:nowrap;">${escapeHtml(r.name)}</td><td>${escapeHtml(r.cls)}</td><td style="text-align:center; font-weight:700;">${escapeHtml(String(r.grade))}</td>${cells}<td style="color:#be123c; min-width:130px;">${weak.join(', ') || '-'}</td></tr>`;
+      }).join('');
+      STATE.competencyTable = `<p class="comp-legend">${legend}</p><div class="table-responsive"><table class="data-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+
+      const tab = document.getElementById('tabResults');
+      let box = document.getElementById('competencyBox');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'competencyBox';
+        box.className = 'card';
+        tab.firstElementChild.after(box);
+      }
+      box.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;"><h3 style="margin:0;">Analisis Kompetensi Siswa</h3>
+        <div><button class="btn btn-success btn-sm" onclick="printCompetencies()"><i class="fa-solid fa-print"></i> Cetak / Simpan PDF</button>
+        <button class="btn btn-outline btn-sm" onclick="document.getElementById('competencyBox').remove()">Sembunyikan</button></div></div>${STATE.competencyTable}`;
+      box.scrollIntoView({ behavior: 'smooth' });
     }
 
     function printCompetencies() {
@@ -2929,7 +2946,7 @@
       const exam = (STATE.currentReportData && STATE.currentReportData.exam) || {};
       w.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Analisis Kompetensi</title><style>
         @page { size: A4 landscape; margin: 12mm; }
-        body { font-family: Arial, sans-serif; font-size: 11px; color: #000; }
+        body { font-family: Arial, sans-serif; font-size: 10px; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         h2 { text-align: center; margin: 0 0 4px; } p { text-align: center; margin: 0 0 12px; }
         table { width: 100%; border-collapse: collapse; }
         th, td { border: 1px solid #000; padding: 5px 6px; vertical-align: top; text-align: left; }
@@ -5292,6 +5309,8 @@
       STATE.currentReportData = res;
       STATE.currentAnalysisData = res;
 
+      const oldBox = document.getElementById('competencyBox');
+      if (oldBox) oldBox.remove();
       renderExamResultsReportView(res);
       renderItemAnalysisView(res);
     }
