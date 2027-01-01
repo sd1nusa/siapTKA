@@ -1454,14 +1454,14 @@
               <p>Kelola peserta ujian secara manual atau impor massal menggunakan file Excel (.xlsx).</p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:10px;">
-              <button class="btn btn-outline" onclick="downloadStudentExcelTemplate()">
+              <button class="btn btn-outline admin-only-action" onclick="downloadStudentExcelTemplate()">
                 <i class="fa-solid fa-file-arrow-down"></i> Download Template Excel Siswa
               </button>
-              <label class="btn btn-success" style="cursor:pointer;">
+              <label class="btn btn-success admin-only-action" style="cursor:pointer;">
                 <i class="fa-solid fa-file-excel"></i> Impor File Excel (.xlsx)
                 <input type="file" id="excelStudentInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleImportStudentExcel(event)">
               </label>
-              <button class="btn btn-primary" onclick="openStudentModal()">
+              <button class="btn btn-primary admin-only-action" onclick="openStudentModal()">
                 <i class="fa-solid fa-user-plus"></i> Tambah Siswa
               </button>
             </div>
@@ -3260,7 +3260,7 @@
         const isAdmin = !isProctor && (STATE.session.IsAdmin !== false);
         const roleLabel = isProctor ? ('Pengawas Ruang' + (proctorInfo.RoomName ? ' - ' + proctorInfo.RoomName : '')) : (isAdmin ? 'Administrator' : 'Guru Mapel');
         document.getElementById('topbarTeacherName').innerHTML = `<i class="fa-solid fa-user-tie"></i> ${escapeHtml(STATE.session.FullName)} (${escapeHtml(roleLabel)})`;
-        const adminOnlyTabs = ['tabSettings', 'tabTeachers', 'tabSubjects', 'tabClasses', 'tabStudents', 'tabRooms', 'tabPrintAdmin'];
+        const adminOnlyTabs = ['tabSettings', 'tabTeachers', 'tabSubjects', 'tabClasses', 'tabRooms', 'tabPrintAdmin'];
         document.querySelectorAll('.sidebar-nav .nav-btn').forEach(btn => {
           const t = btn.getAttribute('data-tab');
           if (isProctor) {
@@ -3274,7 +3274,7 @@
           if (isProctor) {
             lbl.classList.toggle('hidden', txt !== 'Pelaksanaan & Evaluasi');
           } else if (txt === 'Data Master') {
-            lbl.classList.toggle('hidden', !isAdmin);
+            lbl.classList.remove('hidden'); // guru tetap melihat Data Siswa
           } else {
             lbl.classList.remove('hidden');
           }
@@ -3792,7 +3792,13 @@
         return;
       }
 
-      tbody.innerHTML = list.map(s => `
+      const isAdmin = STATE.session.IsAdmin !== false;
+      const byClass = (a, b) => String(a.ClassName).localeCompare(String(b.ClassName), 'id', { numeric: true }) || String(a.FullName).localeCompare(String(b.FullName), 'id');
+      list.sort(byClass);
+      const total = {};
+      list.forEach(s => { total[s.ClassName] = (total[s.ClassName] || 0) + 1; });
+      tbody.innerHTML = list.map((s, i) => `
+        ${i === 0 || list[i - 1].ClassName !== s.ClassName ? `<tr><td colspan="${showPw ? 8 : 7}" style="background:#eff6ff; color:#1e3a8a; font-weight:800;">Kelas ${escapeHtml(s.ClassName)} — ${total[s.ClassName]} siswa</td></tr>` : ''}
         <tr>
           <td><strong>${escapeHtml(s.NIS)}</strong></td>
           <td>${escapeHtml(s.NISN || '-')}</td>
@@ -3802,9 +3808,9 @@
           ${showPw ? `<td><code style="font-weight:700; color:var(--primary-dark);">${escapeHtml(s.PlainPassword || s.NIS || '-')}</code></td>` : ''}
           <td>${s.IsLoggedIn ? '<span class="badge badge-green">Aktif / Terkunci</span>' : '<span class="badge badge-gray">Offline</span>'}</td>
           <td>
-            <button class="btn btn-warning btn-sm" onclick="handleResetStudentLogin('${s.StudentID}', '${escapeHtml(s.FullName)}')" title="Reset Login Siswa"><i class="fa-solid fa-unlock-keyhole"></i></button>
+            ${isAdmin ? `<button class="btn btn-warning btn-sm" onclick="handleResetStudentLogin('${s.StudentID}', '${escapeHtml(s.FullName)}')" title="Reset Login Siswa"><i class="fa-solid fa-unlock-keyhole"></i></button>
             <button class="btn btn-outline btn-sm" onclick="openStudentModal('${s.StudentID}')" title="Edit Siswa"><i class="fa-solid fa-pen"></i></button>
-            <button class="btn btn-danger btn-sm" onclick="confirmDeleteStudent('${s.StudentID}', '${escapeHtml(s.FullName)}')" title="Hapus Siswa"><i class="fa-solid fa-trash"></i></button>
+            <button class="btn btn-danger btn-sm" onclick="confirmDeleteStudent('${s.StudentID}', '${escapeHtml(s.FullName)}')" title="Hapus Siswa"><i class="fa-solid fa-trash"></i></button>` : '-'}
           </td>
         </tr>
       `).join('');
